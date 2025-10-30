@@ -48,3 +48,13 @@ exports.getAllTraceSteps = async (req, res) => {
         res.status(500).json({ error: 'Erro ao buscar etapas de rastreamento' });
     }
 };
+
+exports.getListOfTraces = async (req, res) => {
+    try {
+        const traces = await TraceStep.distinct('productId');
+        res.json(traces);
+    } catch (error) {
+        console.error('Erro ao buscar lista de rastreamentos:', error);
+        res.status(500).json({ error: 'Erro ao buscar lista de rastreamentos' });
+    }
+}

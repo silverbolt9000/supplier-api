@@ -2,6 +2,7 @@ const express = require('express');
 const router = express.Router();
 const traceController = require('../controllers/TraceController');
 
+router.get('/listoftraces', traceController.getListOfTraces);
 router.get('/trace/:productId', traceController.getTraceByProductId);
 router.post('/trace', traceController.createTraceStep);
 router.put('/trace/:id', traceController.updateTraceStep);

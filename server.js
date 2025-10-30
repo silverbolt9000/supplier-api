@@ -7,6 +7,7 @@ const productRoutes = require('./routes/productRoutes');
 const traceRoutes = require('./routes/traceRoutes');
 const farmRoutes = require('./routes/farmRoutes');
 const analysisRoutes = require('./routes/analysis.routes');
+const soilRoutes = require('./routes/IoTRoutes/soilRoutes');
 
 // Carregar variáveis de ambiente do arquivo .env
 dotenv.config();
@@ -23,6 +24,7 @@ app.use('/api', productRoutes);
 app.use('/api', traceRoutes);
 app.use('/api', farmRoutes);
 app.use('/api/analysis', analysisRoutes);
+app.use('/api/soil', soilRoutes);
 
 // Conectar ao MongoDB Atlas
 const mongoURI = process.env.MONGO_URI;

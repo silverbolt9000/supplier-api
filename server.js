@@ -7,7 +7,9 @@ const productRoutes = require('./routes/productRoutes');
 const traceRoutes = require('./routes/traceRoutes');
 const farmRoutes = require('./routes/farmRoutes');
 const analysisRoutes = require('./routes/analysis.routes');
-const soilRoutes = require('./routes/IoTRoutes/soilRoutes');
+const devicesRoutes = require('./routes/IoTRoutes/devicesRoutes');
+const telemetryRoutes = require('./routes/IoTRoutes/TelemetryRoutes');
+const alertRoutes = require('./routes/alertRoutes');
 
 // Carregar variáveis de ambiente do arquivo .env
 dotenv.config();
@@ -24,8 +26,9 @@ app.use('/api', productRoutes);
 app.use('/api', traceRoutes);
 app.use('/api', farmRoutes);
 app.use('/api/analysis', analysisRoutes);
-app.use('/api/soil', soilRoutes);
-
+app.use('/api/devices', devicesRoutes);
+app.use('/api', telemetryRoutes);
+app.use('/api/alerts', alertRoutes);
 // Conectar ao MongoDB Atlas
 const mongoURI = process.env.MONGO_URI;
 
@@ -44,7 +47,7 @@ app.get('/health', (req, res) => {
 
 
 mongoose.connect(mongoURI)
-    .then(() => console.log('MongoDB is connected and running 🏃'))
+    .then(() => console.log('MongoDB is connected and running 🏃🏃🏃🏃🏃🏃🏃'))
     .catch((err) => console.error('Erro ao conectar ao MongoDB:', err));
 
 // Iniciar o servidor
@@ -52,5 +55,4 @@ const PORT = process.env.PORT || 5000;
 app.listen(PORT, () => {
     console.log(`Server running on port ${PORT}`);
     console.log(`📍 Health check: http://localhost:${PORT}/health`);
-    console.log(`🔍 Analysis status: http://localhost:${PORT}/api/analysis/status`);
 });

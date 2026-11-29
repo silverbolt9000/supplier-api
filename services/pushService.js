@@ -62,7 +62,7 @@ async function sendToUser(userId, { title, body, data = {} }) {
             tokens,
             notification: { title, body },
             data: stringData,
-            android: { priority: 'high', notification: { channelId: 'default', sound: 'default' } },
+            android: { priority: 'high', notification: { sound: 'default' } },
             apns: { payload: { aps: { sound: 'default' } } },
         });
         const invalid = res.responses

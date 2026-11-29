@@ -1,7 +1,9 @@
 # DigiAgroNext API — referência rápida
 
 Base: `http://<host>:5000/api` · Formato de resposta: `{ success, data, meta? }` em sucesso, `{ success: false, message }` em erro.
-Autenticação: `Authorization: Bearer <token>` em **todas** as rotas, exceto `/health`, `/api/auth/register`, `/api/auth/login` e o envio de telemetria por dispositivo (`x-device-key`).
+Autenticação: `Authorization: Bearer <token>` em **todas** as rotas, exceto `/health`, `/api/auth/register`, `/api/auth/login`, o envio de telemetria por dispositivo (`x-device-key`), as fotos em `/uploads/...` e a rastreabilidade pública (`/rastreio/:code`, `/api/public/lots/...`).
+
+Limites: login/cadastro 20 tentativas por IP a cada 15 min (`AUTH_RATE_LIMIT`); API 600 req/min por IP (`API_RATE_LIMIT`). Excedido → 429. Atrás de proxy, defina `TRUST_PROXY=1`.
 
 Papéis (`role`): `producer` (padrão — compra insumos e vende a produção), `supplier` (loja de insumos), `buyer` (comprador da produção), `admin` (definido pelo script `npm run migrate:owners -- email --admin`).
 
@@ -66,3 +68,25 @@ Papéis (`role`): `producer` (padrão — compra insumos e vende a produção), 
 
 ## Clima
 | GET | `/weather?city_name=` ou `?lat=&lon=` | proxy da HG Brasil (`HG_WEATHER_KEY` no .env), cache de 10 min |
+
+## Fotos
+| POST | `/uploads/image` | multipart `image` + `folder` (products\|traceability\|farms\|suppliers\|misc). Redimensiona para até 1600 px, JPEG, remove metadados. → `{ url: '/uploads/...', width, height, bytes }` (URL relativa; o app completa com o endereço do servidor) |
+| GET | `/uploads/...` | público |
+
+## Notificações
+| GET | `/notifications?unread=true&page=&limit=` | tipos: order_new, order_proposal, order_status, order_payment, iot_alert, system; `relatedTo { kind, id }` |
+| GET | `/notifications/unread-count` | |
+| PATCH | `/notifications/:id/read` · `/notifications/read-all` | |
+
+Geradas automaticamente: novo pedido/proposta (para o vendedor), mudança de status (para a outra parte), pagamento registrado (comprador), alerta de sensor (dono). Alertas de sensor não se repetem enquanto houver um aberto do mesmo tipo.
+
+## Rastreabilidade por lote
+| GET | `/lots?farmId=` | meus lotes |
+| POST | `/lots` | `{ farmId, crop, harvest?, field?, quantity?, unit?, description?, productId?, certifications? }` → gera `code` (ex.: L26-7KQ2MX) |
+| GET | `/lots/:id` | lote + `steps` + `integrity` (cadeia de hashes íntegra?) |
+| PUT | `/lots/:id` | status (growing\|harvested\|stored\|sold), `productId` (liga ao anúncio; `null` desliga), etc. |
+| POST | `/lots/:id/steps` | `{ type (planting\|fertilizing\|spraying\|irrigation\|harvesting\|storage\|processing\|transport\|sale\|inspection\|other), stage, description?, timestamp?, location?, geo?, inputs?[{name,quantity,unit}], images?[] }` — etapa imutável, encadeada por SHA-256 |
+| GET | `/lots/by-product/:productId` | lote público ligado a um anúncio |
+| GET | `/api/public/lots/:code` | **público**: dados do lote para o QR |
+| GET | `/api/public/lots/:code/qr.png` | **público**: QR code (precisa do pacote `qrcode`) |
+| GET | `/rastreio/:code` | **público**: página HTML que o consumidor abre ao ler o QR. Base do link: `PUBLIC_BASE_URL` (ou o host da requisição) |

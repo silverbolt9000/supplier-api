@@ -24,7 +24,8 @@
     "mongodb": "^6.9.0",
     "mongoose": "^8.6.4",
     "multer": "^2.0.2",
-    "sharp": "^0.34.4"
+    "sharp": "^0.34.4",
+    "qrcode": "^1.5.4"
   },
   "devDependencies": {
     "@types/node": "^24.9.1",

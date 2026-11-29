@@ -228,4 +228,70 @@ if (!URI) {
         const mine = await api().get('/api/products/mine').set('Authorization', ctx.producer.token);
         assert.equal(mine.body.data[0].productQuantity, 800);
     });
+
+    test('notificações: vendedor recebe proposta, comprador recebe confirmação', async () => {
+        const seller = await api().get('/api/notifications').set('Authorization', ctx.producer.token);
+        assert.ok(seller.body.data.some((n) => n.type === 'order_proposal'), JSON.stringify(seller.body));
+        const buyer = await api().get('/api/notifications?unread=true').set('Authorization', ctx.buyer.token);
+        assert.ok(buyer.body.data.some((n) => n.type === 'order_status' && /aceita/.test(n.message)));
+        const count = await api().get('/api/notifications/unread-count').set('Authorization', ctx.buyer.token);
+        assert.ok(count.body.data >= 1);
+        await api().patch('/api/notifications/read-all').set('Authorization', ctx.buyer.token);
+        const after = await api().get('/api/notifications/unread-count').set('Authorization', ctx.buyer.token);
+        assert.equal(after.body.data, 0);
+        const iot = await api().get('/api/notifications').set('Authorization', ctx.producer.token);
+        assert.ok(iot.body.data.some((n) => n.type === 'iot_alert'));
+    });
+
+    test('alerta não se repete enquanto estiver aberto', async () => {
+        const d = await api().get('/api/devices/est-01').set('Authorization', ctx.producer.token);
+        assert.equal(d.status, 200);
+        const key = (await api().post('/api/devices/est-01/api-key').set('Authorization', ctx.producer.token)).body.data.apiKey;
+        const t = await api().post('/api/devices/est-01/telemetry').set('x-device-key', key).send({ temperatura: 36, umidade: 20 });
+        assert.equal(t.body.data.alertsCreated, 0);
+    });
+
+    test('rastreabilidade por lote com QR e página pública', async () => {
+        const lot = await api().post('/api/lots').set('Authorization', ctx.producer.token)
+            .send({ farmId: ctx.farmId, crop: 'Soja', harvest: '2025/26', field: 'Talhão 3', quantity: 1000, unit: 'saca 60kg' });
+        assert.equal(lot.status, 201, JSON.stringify(lot.body));
+        const { _id: lotId, code } = lot.body.data;
+        assert.match(code, /^L\d{2}-[A-Z2-9]{6}$/);
+
+        for (const step of [
+            { type: 'planting', stage: 'Plantio', inputs: [{ name: 'Semente soja', quantity: 60, unit: 'kg/ha' }] },
+            { type: 'spraying', stage: 'Fungicida para ferrugem' },
+            { type: 'harvesting', stage: 'Colheita' },
+        ]) {
+            const r = await api().post(`/api/lots/${lotId}/steps`).set('Authorization', ctx.producer.token).send(step);
+            assert.equal(r.status, 201, JSON.stringify(r.body));
+        }
+
+        const mine = await api().get(`/api/lots/${lotId}`).set('Authorization', ctx.producer.token);
+        assert.equal(mine.body.data.steps.length, 3);
+        assert.equal(mine.body.data.integrity, true);
+        assert.equal(mine.body.data.status, 'harvested');
+
+        const other = await api().get(`/api/lots/${lotId}`).set('Authorization', ctx.other.token);
+        assert.equal(other.status, 404);
+
+        const pub = await api().get(`/api/public/lots/${code}`); // sem login
+        assert.equal(pub.status, 200);
+        assert.equal(pub.body.data.farm.city, 'Passo Fundo');
+        assert.equal(pub.body.data.integrity, true);
+
+        const page = await api().get(`/rastreio/${code}`);
+        assert.equal(page.status, 200);
+        assert.match(page.text, /Fungicida para ferrugem/);
+
+        const qr = await api().get(`/api/public/lots/${code}/qr.png`);
+        assert.equal(qr.status, 200);
+        assert.equal(qr.headers['content-type'], 'image/png');
+
+        // adulteração direta no banco é detectada
+        const TraceStep = require('../models/TraceStep');
+        await TraceStep.updateOne({ lotId, type: 'spraying' }, { stage: 'Nada aplicado' });
+        const tampered = await api().get(`/api/public/lots/${code}`);
+        assert.equal(tampered.body.data.integrity, false);
+    });
 }

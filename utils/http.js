@@ -78,8 +78,9 @@ const errorHandler = (err, req, res, next) => {
     }
 
     if (status >= 500) {
-        console.error('[erro]', req.method, req.originalUrl, err);
-        message = 'Erro interno do servidor.';
+        console.error('[erro]', req.method, req.originalUrl, err instanceof AppError ? err.message : err);
+        // Erros previstos (AppError, ex.: 502/503) mantêm a mensagem; erros inesperados não vazam detalhes
+        if (!(err instanceof AppError)) message = 'Erro interno do servidor.';
     }
 
     const body = { success: false, message };

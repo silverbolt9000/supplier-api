@@ -24,6 +24,22 @@ class ImageProcessor {
             throw error;
         }
     }
+    // Processa uma imagem recebida por upload (buffer) no mesmo formato usado no treino:
+    // RGB 224x224, valores 0-1, com dimensão de batch => [1, 224, 224, 3]
+    static async loadAndProcessImageFromBuffer(buffer) {
+        const { data } = await sharp(buffer)
+            .rotate() // respeita orientação EXIF de fotos do celular
+            .resize(224, 224)
+            .removeAlpha()
+            .toColourspace('srgb')
+            .raw()
+            .toBuffer({ resolveWithObject: true });
+
+        return tf.tidy(() =>
+            tf.tensor3d(new Float32Array(data), [224, 224, 3]).div(255.0).expandDims(0)
+        );
+    }
+
     // Método auxiliar pra processar uma imagem
     static async processSingleImage(diseasePath, imageFile, classIndex) {
         try {

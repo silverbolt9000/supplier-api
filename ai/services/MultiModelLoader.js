@@ -13,7 +13,8 @@ class MultiModelLoader {
         const models = {
             'tomato': 'tomato-production-v1',
             'corn': 'corn-production-v1',
-            'apple': 'apple-production-v1'
+            'apple': 'apple-production-v1',
+            'potato': 'potato-production-v1'
         };
 
         for (const [plantType, modelName] of Object.entries(models)) {

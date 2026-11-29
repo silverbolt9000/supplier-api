@@ -2,26 +2,22 @@
 const { Router } = require('express');
 const multer = require('multer');
 const { AnalysisController } = require('../controllers/AnalysisController');
+const { AppError } = require('../utils/http');
 
 const router = Router();
-const upload = multer({ storage: multer.memoryStorage() });
+const upload = multer({
+    storage: multer.memoryStorage(),
+    limits: { fileSize: 8 * 1024 * 1024 }, // 8 MB
+    fileFilter: (req, file, cb) => (file.mimetype.startsWith('image/')
+        ? cb(null, true)
+        : cb(new AppError(400, 'Envie um arquivo de imagem.'))),
+});
 const analysisController = new AnalysisController();
 
-// Análise automática (tenta todos os modelos)
 router.post('/analyze', upload.single('image'), analysisController.analyzePlant);
-
-// Análise específica por tipo de planta
 router.post('/analyze/:plantType', upload.single('image'), analysisController.analyzeSpecificPlant);
-
-// Status de todos os modelos
 router.get('/status', analysisController.getModelStatus);
-
-// Lista plantas disponíveis
-router.get('/plants', (req, res) => {
-    res.json({
-        available: ['tomato', 'corn', 'apple'],
-        description: 'Use /analyze for auto-detection or /analyze/:plantType for specific analysis'
-    });
-});
+router.get('/plants', analysisController.getPlants);
+router.get('/history', analysisController.getHistory);
 
 module.exports = router;

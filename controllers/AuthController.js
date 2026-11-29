@@ -1,124 +1,88 @@
 const bcrypt = require('bcryptjs');
 const jwt = require('jsonwebtoken');
 const User = require('../models/User');
+const { AppError, asyncHandler } = require('../utils/http');
 
-const generateToken = (userId) => {
-    return jwt.sign(
-        { userId },
-        process.env.JWT_SECRET,
-        {
-            expiresIn: '7d',
-        }
-    );
-};
+const generateToken = (user) =>
+    jwt.sign({ userId: user._id.toString(), role: user.role }, process.env.JWT_SECRET, {
+        expiresIn: process.env.JWT_EXPIRES_IN || '7d',
+    });
 
-const register = async (req, res) => {
-    const { name, email, password } = req.body;
+// Só é possível se cadastrar como produtor ou fornecedor. Admin é definido por script.
+const SELF_ROLES = ['producer', 'supplier'];
+
+const register = asyncHandler(async (req, res) => {
+    const { name, email, password, phone, role } = req.body;
 
     if (!name || !email || !password) {
-        return res.status(400).json({
-            message: 'Nome, email e senha são obrigatórios.',
-        });
+        throw new AppError(400, 'Nome, email e senha são obrigatórios.');
     }
-
     if (password.length < 6) {
-        return res.status(400).json({
-            message: 'A senha deve possuir pelo menos 6 caracteres.',
-        });
+        throw new AppError(400, 'A senha deve possuir pelo menos 6 caracteres.');
     }
 
     const normalizedEmail = email.trim().toLowerCase();
-
-    const existingUser = await User.findOne({
-        email: normalizedEmail,
-    });
-
-    if (existingUser) {
-        return res.status(409).json({
-            message: 'Este email já está cadastrado.',
-        });
+    if (await User.findOne({ email: normalizedEmail })) {
+        throw new AppError(409, 'Este email já está cadastrado.');
     }
-
-    const hashedPassword = await bcrypt.hash(password, 10);
 
     const user = await User.create({
         name: name.trim(),
         email: normalizedEmail,
-        password: hashedPassword,
+        password: await bcrypt.hash(password, 10),
+        phone,
+        role: SELF_ROLES.includes(role) ? role : 'producer',
     });
 
-    const token = generateToken(user._id.toString());
+    return res.status(201).json({ success: true, token: generateToken(user), user: user.toPublic() });
+});
 
-    return res.status(201).json({
-        token,
-        user: {
-            id: user._id,
-            name: user.name,
-            email: user.email,
-        },
-    });
-};
-
-const login = async (req, res) => {
+const login = asyncHandler(async (req, res) => {
     const { email, password } = req.body;
 
     if (!email || !password) {
-        return res.status(400).json({
-            message: 'Email e senha são obrigatórios.',
-        });
+        throw new AppError(400, 'Email e senha são obrigatórios.');
     }
 
-    const normalizedEmail = email.trim().toLowerCase();
-
-    const user = await User.findOne({
-        email: normalizedEmail,
-    });
-
-    if (!user) {
-        return res.status(401).json({
-            message: 'Email ou senha inválidos.',
-        });
+    const user = await User.findOne({ email: email.trim().toLowerCase() });
+    if (!user || !(await bcrypt.compare(password, user.password))) {
+        throw new AppError(401, 'Email ou senha inválidos.');
     }
 
-    const passwordMatches = await bcrypt.compare(
-        password,
-        user.password
-    );
+    return res.status(200).json({ success: true, token: generateToken(user), user: user.toPublic() });
+});
 
-    if (!passwordMatches) {
-        return res.status(401).json({
-            message: 'Email ou senha inválidos.',
-        });
+const me = asyncHandler(async (req, res) => {
+    const user = await User.findById(req.userId);
+    if (!user) throw new AppError(404, 'Usuário não encontrado.');
+    return res.status(200).json({ success: true, user: user.toPublic() });
+});
+
+const updateMe = asyncHandler(async (req, res) => {
+    const user = await User.findById(req.userId);
+    if (!user) throw new AppError(404, 'Usuário não encontrado.');
+
+    if (typeof req.body.name === 'string' && req.body.name.trim()) user.name = req.body.name.trim();
+    if (typeof req.body.phone === 'string') user.phone = req.body.phone.trim();
+    await user.save();
+
+    return res.status(200).json({ success: true, user: user.toPublic() });
+});
+
+const changePassword = asyncHandler(async (req, res) => {
+    const { currentPassword, newPassword } = req.body;
+    if (!currentPassword || !newPassword || newPassword.length < 6) {
+        throw new AppError(400, 'Informe a senha atual e uma nova senha com pelo menos 6 caracteres.');
     }
 
-    const token = generateToken(user._id.toString());
-
-    return res.status(200).json({
-        token,
-        user: {
-            id: user._id,
-            name: user.name,
-            email: user.email,
-        },
-    });
-};
-
-const me = async (req, res) => {
-    const user = await User.findById(req.userId).select('-password');
-
-    if (!user) {
-        return res.status(404).json({
-            message: 'Usuário não encontrado.',
-        });
+    const user = await User.findById(req.userId);
+    if (!user || !(await bcrypt.compare(currentPassword, user.password))) {
+        throw new AppError(401, 'Senha atual incorreta.');
     }
 
-    return res.status(200).json({
-        user,
-    });
-};
+    user.password = await bcrypt.hash(newPassword, 10);
+    await user.save();
+    return res.status(200).json({ success: true, message: 'Senha alterada com sucesso.' });
+});
 
-module.exports = {
-    register,
-    login,
-    me,
-};
+module.exports = { register, login, me, updateMe, changePassword };

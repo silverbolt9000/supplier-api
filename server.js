@@ -23,6 +23,15 @@ mongoose.connect(MONGO_URI)
         app.listen(PORT, () => {
             console.log(`Servidor rodando na porta ${PORT}`);
             console.log(`Health check: http://localhost:${PORT}/health`);
+
+            // Carrega os modelos do PlantGuard em segundo plano para a 1ª análise não demorar.
+            // Desative com PRELOAD_MODELS=false (ex.: em máquinas com pouca memória).
+            if (process.env.PRELOAD_MODELS !== 'false') {
+                const { ensureModels } = require('./controllers/AnalysisController');
+                ensureModels()
+                    .then(() => console.log('Modelos do PlantGuard prontos.'))
+                    .catch((e) => console.error('Falha ao pré-carregar modelos do PlantGuard:', e.message));
+            }
         });
     })
     .catch((err) => {

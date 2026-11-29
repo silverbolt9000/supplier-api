@@ -121,4 +121,4 @@ class AnalysisController {
     });
 }
 
-module.exports = { AnalysisController };
+module.exports = { AnalysisController, ensureModels };

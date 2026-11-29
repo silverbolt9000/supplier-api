@@ -57,8 +57,18 @@ class MultiModelLoader {
 
             for (const item of weightsManifest) {
                 const weightPath = path.join(modelDir, item.filename);
-                const weightData = JSON.parse(fs.readFileSync(weightPath));
-                weightTensors.push(tf.tensor(weightData.data, weightData.shape));
+                const binPath = weightPath.replace(/\.json$/, '.bin');
+
+                if (fs.existsSync(binPath)) {
+                    // Formato binário (Float32) gerado por ai/scripts/convert-weights-to-bin.js:
+                    // carrega em segundos e usa ~4x menos disco/memória que o JSON.
+                    const buf = fs.readFileSync(binPath);
+                    const data = new Float32Array(buf.buffer, buf.byteOffset, buf.byteLength / 4);
+                    weightTensors.push(tf.tensor(data, item.shape));
+                } else {
+                    const weightData = JSON.parse(fs.readFileSync(weightPath, 'utf8'));
+                    weightTensors.push(tf.tensor(weightData.data, weightData.shape));
+                }
             }
 
             model.setWeights(weightTensors);

@@ -294,4 +294,17 @@ if (!URI) {
         const tampered = await api().get(`/api/public/lots/${code}`);
         assert.equal(tampered.body.data.integrity, false);
     });
+
+    test('push: token do aparelho fica com o último usuário logado', async () => {
+        const r1 = await api().post('/api/auth/push-token').set('Authorization', ctx.producer.token).send({ token: 'tok-aparelho-1', platform: 'android' });
+        assert.equal(r1.status, 200);
+        await api().post('/api/auth/push-token').set('Authorization', ctx.buyer.token).send({ token: 'tok-aparelho-1', platform: 'android' });
+        const User = require('../models/User');
+        const producer = await User.findById(ctx.producer.user.id);
+        const buyer = await User.findById(ctx.buyer.user.id);
+        assert.equal(producer.pushTokens.length, 0);
+        assert.equal(buyer.pushTokens.length, 1);
+        await api().delete('/api/auth/push-token').set('Authorization', ctx.buyer.token).send({ token: 'tok-aparelho-1' });
+        assert.equal((await User.findById(ctx.buyer.user.id)).pushTokens.length, 0);
+    });
 }

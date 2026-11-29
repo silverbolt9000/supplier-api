@@ -85,4 +85,27 @@ const changePassword = asyncHandler(async (req, res) => {
     return res.status(200).json({ success: true, message: 'Senha alterada com sucesso.' });
 });
 
-module.exports = { register, login, me, updateMe, changePassword };
+// POST /auth/push-token { token, platform } — registra o aparelho para receber push
+const registerPushToken = asyncHandler(async (req, res) => {
+    const { token, platform } = req.body;
+    if (!token || typeof token !== 'string' || token.length > 4096) throw new AppError(400, 'Token inválido.');
+    const plat = ['android', 'ios'].includes(platform) ? platform : undefined;
+
+    // O mesmo aparelho não pode ficar com dois donos (ex.: trocou de conta)
+    await User.updateMany({ _id: { $ne: req.userId } }, { $pull: { pushTokens: { token } } });
+    await User.updateOne({ _id: req.userId }, { $pull: { pushTokens: { token } } });
+    await User.updateOne({ _id: req.userId }, {
+        $push: { pushTokens: { $each: [{ token, platform: plat, updatedAt: new Date() }], $slice: -10 } },
+    });
+    return res.status(200).json({ success: true });
+});
+
+// DELETE /auth/push-token { token } — chamado no logout
+const removePushToken = asyncHandler(async (req, res) => {
+    if (req.body?.token) {
+        await User.updateOne({ _id: req.userId }, { $pull: { pushTokens: { token: req.body.token } } });
+    }
+    return res.status(200).json({ success: true });
+});
+
+module.exports = { register, login, me, updateMe, changePassword, registerPushToken, removePushToken };

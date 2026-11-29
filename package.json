@@ -25,7 +25,8 @@
     "mongoose": "^8.6.4",
     "multer": "^2.0.2",
     "sharp": "^0.34.4",
-    "qrcode": "^1.5.4"
+    "qrcode": "^1.5.4",
+    "firebase-admin": "^13.10.0"
   },
   "devDependencies": {
     "@types/node": "^24.9.1",

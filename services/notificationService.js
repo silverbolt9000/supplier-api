@@ -1,6 +1,7 @@
 const Notification = require('../models/Notification');
 const Supplier = require('../models/Supplier');
 const { ORDER_STATUS_LABEL } = require('../models/Order');
+const { sendToUser } = require('./pushService');
 
 const brl = (n) => `R$ ${Number(n || 0).toFixed(2).replace('.', ',')}`;
 
@@ -8,7 +9,14 @@ const brl = (n) => `R$ ${Number(n || 0).toFixed(2).replace('.', ',')}`;
 async function notify(userId, data) {
     if (!userId) return null;
     try {
-        return await Notification.create({ userId, ...data });
+        const n = await Notification.create({ userId, ...data });
+        // Push em segundo plano: não atrasa nem derruba a operação principal
+        sendToUser(userId, {
+            title: n.title,
+            body: n.message,
+            data: { notificationId: n._id, type: n.type, kind: n.relatedTo?.kind, id: n.relatedTo?.id },
+        }).catch(() => undefined);
+        return n;
     } catch (error) {
         console.error('[notificação] falha ao criar:', error.message);
         return null;

@@ -12,3 +12,7 @@ ai/models
 datasets
 # imagens enviadas pelo app (storage local)
 uploads/
+
+# credenciais (Firebase etc.)
+secrets/
+*firebase-adminsdk*.json

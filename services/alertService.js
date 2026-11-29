@@ -1,5 +1,6 @@
 
 const Alert = require('../models/Alert');
+const { onIotAlert } = require('./notificationService');
 
 async function evaluateClimateAlerts(device, telemetry) {
     const alerts = [];
@@ -35,11 +36,20 @@ async function evaluateClimateAlerts(device, telemetry) {
         });
     }
 
-    if (alerts.length > 0) {
-        await Alert.insertMany(alerts);
+    // Não repete: se já existe alerta aberto do mesmo tipo para o dispositivo, não cria outro
+    // (evita dezenas de alertas e notificações iguais quando o sensor envia a cada minuto).
+    const open = alerts.length
+        ? await Alert.find({ deviceId: device.deviceId, resolved: false, type: { $in: alerts.map((a) => a.type) } }).select('type')
+        : [];
+    const openTypes = new Set(open.map((a) => a.type));
+    const fresh = alerts.filter((a) => !openTypes.has(a.type));
+
+    if (fresh.length > 0) {
+        const created = await Alert.insertMany(fresh);
+        await Promise.all(created.map(onIotAlert));
     }
 
-    return alerts;
+    return fresh;
 }
 
 module.exports = {

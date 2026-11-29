@@ -4,6 +4,7 @@ const Order = require('../models/Order');
 const Product = require('../models/Product');
 const Supplier = require('../models/Supplier');
 const Farm = require('../models/IFarm');
+const notifications = require('../services/notificationService');
 const {
     AppError, ok, asyncHandler, paginate, pageMeta,
 } = require('../utils/http');
@@ -172,6 +173,7 @@ exports.createOrder = asyncHandler(async (req, res) => {
                 statusHistory: [{ status: 'pending', by: req.userId }],
             });
         }));
+        await Promise.all(orders.map((o) => notifications.onOrderCreated(o, req.user.name)));
         return ok(res, orders, 201);
     } catch (err) {
         await Promise.all(lines.map((l) =>
@@ -254,6 +256,7 @@ exports.updateOrderStatus = asyncHandler(async (req, res) => {
     order.statusHistory.push({ status, by: req.userId, note: note || autoNote });
     if (status === 'cancelled') await restoreStock(order);
     await order.save();
+    await notifications.onOrderStatusChanged(order, req.userId);
     return ok(res, order);
 });
 
@@ -268,5 +271,6 @@ exports.updatePaymentStatus = asyncHandler(async (req, res) => {
 
     order.paymentStatus = paymentStatus;
     await order.save();
+    await notifications.onOrderPaymentChanged(order);
     return ok(res, order);
 });

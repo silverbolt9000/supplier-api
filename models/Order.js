@@ -88,3 +88,11 @@ module.exports.ORDER_STATUS = ORDER_STATUS;
 module.exports.PAYMENT_METHODS = PAYMENT_METHODS;
 module.exports.SHIPPING_METHODS = SHIPPING_METHODS;
 module.exports.STATUS_FLOW = STATUS_FLOW;
+module.exports.ORDER_STATUS_LABEL = {
+    pending: 'Aguardando vendedor',
+    confirmed: 'Confirmado',
+    preparing: 'Em separação',
+    shipped: 'Enviado',
+    delivered: 'Entregue',
+    cancelled: 'Cancelado',
+};

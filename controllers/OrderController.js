@@ -21,7 +21,9 @@ const newOrderNumber = () => {
 const createSchema = Joi.object({
     items: Joi.array().min(1).items(Joi.object({
         productId: Joi.string().hex().length(24).required(),
-        quantity: Joi.number().integer().min(1).required(),
+        quantity: Joi.number().positive().precision(3).required(),
+        // Proposta de preço unitário (só vale para anúncios que aceitam proposta)
+        proposedUnitPrice: Joi.number().positive().precision(2),
     })).required(),
     paymentMethod: Joi.string().valid(...PAYMENT_METHODS).default('to_agree'),
     shippingMethod: Joi.string().valid(...SHIPPING_METHODS).default('normal'),
@@ -77,9 +79,13 @@ exports.createOrder = asyncHandler(async (req, res) => {
         if (existing.length) return ok(res, existing, 200);
     }
 
-    // Junta quantidades do mesmo produto
+    // Junta quantidades do mesmo produto (a proposta mais recente vale)
     const qty = new Map();
-    value.items.forEach((i) => qty.set(i.productId, (qty.get(i.productId) || 0) + i.quantity));
+    const proposals = new Map();
+    value.items.forEach((i) => {
+        qty.set(i.productId, (qty.get(i.productId) || 0) + i.quantity);
+        if (i.proposedUnitPrice) proposals.set(i.productId, i.proposedUnitPrice);
+    });
 
     const products = await Product.find({ _id: { $in: [...qty.keys()] }, active: { $ne: false } });
     if (products.length !== qty.size) {
@@ -87,6 +93,28 @@ exports.createOrder = asyncHandler(async (req, res) => {
     }
 
     const lines = products.map((product) => ({ product, quantity: qty.get(String(product._id)) }));
+
+    // Regras por item: quantidade mínima, proposta só em anúncio negociável, não comprar de si mesmo
+    const sellers = await Supplier.find({ _id: { $in: [...new Set(products.map((p) => String(p.supplierId)))] } })
+        .select('ownerId sellerType');
+    const sellerById = new Map(sellers.map((s) => [String(s._id), s]));
+    lines.forEach((line) => {
+        const { product } = line;
+        const seller = sellerById.get(String(product.supplierId));
+        if (seller?.ownerId && String(seller.ownerId) === req.userId) {
+            throw new AppError(400, `Você não pode comprar o seu próprio anúncio ("${product.productName}").`);
+        }
+        if (product.minOrderQuantity && line.quantity < product.minOrderQuantity) {
+            throw new AppError(400, `Quantidade mínima para "${product.productName}": ${product.minOrderQuantity} ${product.unit || ''}.`.trim());
+        }
+        const proposal = proposals.get(String(product._id));
+        if (proposal && !product.priceNegotiable) {
+            throw new AppError(400, `"${product.productName}" não aceita proposta de preço.`);
+        }
+        line.unitPrice = proposal || product.productPrice;
+        line.proposed = !!proposal && proposal !== product.productPrice;
+        line.orderType = seller?.sellerType === 'producer' ? 'produce' : 'input';
+    });
 
     // Endereço de entrega: fazenda do comprador ou endereço informado
     let deliveryAddress = value.deliveryAddress;
@@ -113,20 +141,24 @@ exports.createOrder = asyncHandler(async (req, res) => {
 
     try {
         const orders = await Promise.all([...bySupplier.entries()].map(([supplierId, group]) => {
-            const items = group.map(({ product, quantity }) => ({
+            const items = group.map(({ product, quantity, unitPrice, proposed }) => ({
                 productId: product._id,
                 name: product.productName,
                 unit: product.unit,
                 image: product.productImage,
-                unitPrice: product.productPrice,
+                listedUnitPrice: product.productPrice,
+                unitPrice,
+                proposed,
                 quantity,
-                subtotal: round2(product.productPrice * quantity),
+                subtotal: round2(unitPrice * quantity),
             }));
             const itemsTotal = round2(items.reduce((s, i) => s + i.subtotal, 0));
             return Order.create({
                 orderNumber: newOrderNumber(),
                 buyerId: req.userId,
                 supplierId,
+                orderType: group[0].orderType,
+                hasProposal: items.some((i) => i.proposed),
                 farmId,
                 items,
                 itemsTotal,
@@ -153,9 +185,10 @@ exports.getMyOrders = asyncHandler(async (req, res) => {
     const { page, limit, skip } = paginate(req.query);
     const filter = req.user.role === 'admin' && req.query.all === 'true' ? {} : { buyerId: req.userId };
     if (req.query.status && ORDER_STATUS.includes(req.query.status)) filter.status = req.query.status;
+    if (['input', 'produce'].includes(req.query.orderType)) filter.orderType = req.query.orderType;
 
     const [items, total] = await Promise.all([
-        Order.find(filter).populate('supplierId', 'supplierName supplierPhone supplierWhatsApp')
+        Order.find(filter).populate('supplierId', 'supplierName supplierPhone supplierWhatsApp sellerType')
             .sort({ createdAt: -1 }).skip(skip).limit(limit),
         Order.countDocuments(filter),
     ]);
@@ -217,7 +250,8 @@ exports.updateOrderStatus = asyncHandler(async (req, res) => {
     }
 
     order.status = status;
-    order.statusHistory.push({ status, by: req.userId, note });
+    const autoNote = status === 'confirmed' && order.hasProposal ? 'Proposta de preço aceita pelo vendedor' : undefined;
+    order.statusHistory.push({ status, by: req.userId, note: note || autoNote });
     if (status === 'cancelled') await restoreStock(order);
     await order.save();
     return ok(res, order);

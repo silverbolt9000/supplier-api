@@ -1,6 +1,6 @@
 const mongoose = require('mongoose');
 
-const ROLES = ['producer', 'supplier', 'admin'];
+const ROLES = ['producer', 'supplier', 'buyer', 'admin'];
 
 const userSchema = new mongoose.Schema(
     {
@@ -8,7 +8,9 @@ const userSchema = new mongoose.Schema(
         email: { type: String, required: true, unique: true, lowercase: true, trim: true },
         password: { type: String, required: true, minlength: 6 },
         phone: { type: String, trim: true },
-        // producer = produtor rural, supplier = fornecedor, admin = equipe DigiAgroNext
+        // producer = produtor rural (compra insumos e vende a produção)
+        // supplier = fornecedor de insumos, buyer = comprador da produção
+        // (cerealista, cooperativa, mercado), admin = equipe DigiAgroNext
         role: { type: String, enum: ROLES, default: 'producer' },
     },
     { timestamps: true }

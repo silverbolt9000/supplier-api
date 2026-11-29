@@ -8,8 +8,8 @@ const generateToken = (user) =>
         expiresIn: process.env.JWT_EXPIRES_IN || '7d',
     });
 
-// Só é possível se cadastrar como produtor ou fornecedor. Admin é definido por script.
-const SELF_ROLES = ['producer', 'supplier'];
+// Cadastro livre como produtor, fornecedor ou comprador. Admin é definido por script.
+const SELF_ROLES = ['producer', 'supplier', 'buyer'];
 
 const register = asyncHandler(async (req, res) => {
     const { name, email, password, phone, role } = req.body;

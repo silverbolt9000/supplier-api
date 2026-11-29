@@ -21,8 +21,11 @@ const OrderItemSchema = new mongoose.Schema(
         name: { type: String, required: true },
         unit: { type: String },
         image: { type: String },
+        // Preço anunciado e preço do pedido (diferentes quando o comprador fez proposta)
+        listedUnitPrice: { type: Number, min: 0 },
         unitPrice: { type: Number, required: true, min: 0 },
-        quantity: { type: Number, required: true, min: 1 },
+        proposed: { type: Boolean, default: false },
+        quantity: { type: Number, required: true, min: 0.001 },
         subtotal: { type: Number, required: true, min: 0 },
     },
     { _id: false }
@@ -45,6 +48,10 @@ const OrderSchema = new mongoose.Schema(
         orderNumber: { type: String, required: true, unique: true },
         buyerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', required: true, index: true },
         supplierId: { type: mongoose.Schema.Types.ObjectId, ref: 'Supplier', required: true, index: true },
+        // 'input' = compra de insumos; 'produce' = compra da produção de um produtor
+        orderType: { type: String, enum: ['input', 'produce'], default: 'input', index: true },
+        // true quando algum item tem proposta de preço aguardando o vendedor aceitar
+        hasProposal: { type: Boolean, default: false },
         farmId: { type: mongoose.Schema.Types.ObjectId, ref: 'Farm' },
         items: { type: [OrderItemSchema], validate: (v) => v.length > 0 },
         itemsTotal: { type: Number, required: true, min: 0 },

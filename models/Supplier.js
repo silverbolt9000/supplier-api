@@ -1,12 +1,17 @@
 const mongoose = require('mongoose');
 
-// Fornecedor. ownerId = usuário que administra o fornecedor no app
-// (recebe os pedidos e cadastra produtos).
+// Vendedor do marketplace. ownerId = usuário que administra a loja
+// (recebe os pedidos e cadastra produtos/anúncios).
+//  - sellerType 'supplier': loja de insumos (defensivos, sementes, máquinas...)
+//  - sellerType 'producer': produtor vendendo a própria produção; ligado a uma fazenda
+// O nome "Supplier" foi mantido para não quebrar dados e telas existentes.
 const SupplierSchema = new mongoose.Schema(
     {
         ownerId: { type: mongoose.Schema.Types.ObjectId, ref: 'User', index: true },
+        sellerType: { type: String, enum: ['supplier', 'producer'], default: 'supplier', index: true },
+        farmId: { type: mongoose.Schema.Types.ObjectId, ref: 'Farm' },
         supplierName: { type: String, required: true, trim: true },
-        supplierCNPJ: { type: String, required: true, trim: true }, // só dígitos
+        supplierCNPJ: { type: String, required: true, trim: true }, // CNPJ ou CPF (produtor), só dígitos
         supplierPhone: { type: String, required: true, trim: true },
         supplierEmail: { type: String, required: true, trim: true, lowercase: true },
         supplierImage: { type: String },

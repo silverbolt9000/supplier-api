@@ -35,6 +35,7 @@ if (!URI) {
         ctx.producer = await register('produtor', 'producer');
         ctx.supplierUser = await register('fornecedor', 'supplier');
         ctx.other = await register('outro', 'producer');
+        ctx.buyer = await register('comprador', 'buyer');
     });
 
     after(async () => {
@@ -49,7 +50,7 @@ if (!URI) {
 
     test('fazenda pertence ao usuário', async () => {
         const res = await api().post('/api/farms').set('Authorization', ctx.producer.token)
-            .send({ farmName: 'Fazenda Boa Vista', cpf: '123.456.789-00', mainCrops: ['soja'],
+            .send({ farmName: 'Fazenda Boa Vista', cpf: '123.456.789-00', phone: '(54) 98888-7777', mainCrops: ['soja'],
                 address: { street: 'Linha 3', number: 's/n', city: 'Passo Fundo', state: 'RS', cep: '99000-000' } });
         assert.equal(res.status, 201, JSON.stringify(res.body));
         assert.equal(res.body.data.cpf, '12345678900');
@@ -163,5 +164,68 @@ if (!URI) {
         assert.equal(otherCount.body.data, 0);
         const otherLatest = await api().get('/api/devices/est-01/telemetry/latest').set('Authorization', ctx.other.token);
         assert.equal(otherLatest.status, 404);
+    });
+
+    test('produtor anuncia a safra e comprador faz proposta', async () => {
+        const store = await api().post('/api/suppliers').set('Authorization', ctx.producer.token)
+            .send({ sellerType: 'producer', farmId: ctx.farmId });
+        assert.equal(store.status, 201, JSON.stringify(store.body));
+        assert.equal(store.body.data.sellerType, 'producer');
+        assert.equal(store.body.data.supplierCNPJ, '12345678900');
+        const storeId = store.body.data._id;
+
+        const again = await api().post('/api/suppliers').set('Authorization', ctx.producer.token)
+            .send({ sellerType: 'producer', farmId: ctx.farmId });
+        assert.equal(again.status, 200);
+        assert.equal(again.body.data._id, storeId);
+
+        const wrongType = await api().post('/api/products').set('Authorization', ctx.producer.token)
+            .send({ productName: 'Soja', productType: 'DEFENSIVO', productDescription: 'Soja em grão',
+                productPrice: 130, productQuantity: 1000, supplierId: storeId });
+        assert.equal(wrongType.status, 400);
+
+        const listing = await api().post('/api/products').set('Authorization', ctx.producer.token)
+            .send({ productName: 'Soja em grão', productType: 'GRAOS', productDescription: 'Soja safra 25/26, umidade 13%',
+                productPrice: 130, productQuantity: 1000, unit: 'saca 60kg', harvest: '2025/26',
+                minOrderQuantity: 100, priceNegotiable: true, supplierId: storeId });
+        assert.equal(listing.status, 201, JSON.stringify(listing.body));
+        assert.equal(listing.body.data.listingType, 'produce');
+        assert.equal(listing.body.data.farmId, ctx.farmId);
+        const listingId = listing.body.data._id;
+
+        const market = await api().get('/api/products?listingType=produce&state=RS').set('Authorization', ctx.buyer.token);
+        assert.equal(market.body.data.length, 1);
+        assert.equal(market.body.data[0].farmId.address.city, 'Passo Fundo');
+        const inputs = await api().get('/api/products?listingType=input').set('Authorization', ctx.buyer.token);
+        assert.ok(inputs.body.data.every((p) => p.listingType !== 'produce'));
+
+        const own = await api().post('/api/orders').set('Authorization', ctx.producer.token)
+            .send({ items: [{ productId: listingId, quantity: 100 }], shippingMethod: 'pickup' });
+        assert.equal(own.status, 400);
+
+        const belowMin = await api().post('/api/orders').set('Authorization', ctx.buyer.token)
+            .send({ items: [{ productId: listingId, quantity: 50 }], shippingMethod: 'pickup' });
+        assert.equal(belowMin.status, 400);
+
+        const order = await api().post('/api/orders').set('Authorization', ctx.buyer.token)
+            .send({ items: [{ productId: listingId, quantity: 200, proposedUnitPrice: 125 }],
+                shippingMethod: 'normal', deliveryAddress: { street: 'Armazém 3', city: 'Carazinho', state: 'RS' } });
+        assert.equal(order.status, 201, JSON.stringify(order.body));
+        const o = order.body.data[0];
+        assert.equal(o.orderType, 'produce');
+        assert.equal(o.hasProposal, true);
+        assert.equal(o.items[0].listedUnitPrice, 130);
+        assert.equal(o.total, 25000);
+
+        const received = await api().get('/api/orders/received').set('Authorization', ctx.producer.token);
+        assert.ok(received.body.data.some((x) => x._id === o._id));
+
+        const confirm = await api().patch(`/api/orders/${o._id}/status`).set('Authorization', ctx.producer.token)
+            .send({ status: 'confirmed' });
+        assert.equal(confirm.status, 200);
+        assert.match(confirm.body.data.statusHistory.at(-1).note, /Proposta/);
+
+        const mine = await api().get('/api/products/mine').set('Authorization', ctx.producer.token);
+        assert.equal(mine.body.data[0].productQuantity, 800);
     });
 }

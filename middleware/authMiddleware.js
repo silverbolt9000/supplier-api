@@ -18,7 +18,7 @@ const authMiddleware = async (req, res, next) => {
             throw new AppError(401, 'Token de autenticação inválido ou expirado.');
         }
 
-        const user = await User.findById(decoded.userId).select('name email role');
+        const user = await User.findById(decoded.userId).select('name email role phone');
         if (!user) {
             throw new AppError(401, 'Usuário não encontrado.');
         }

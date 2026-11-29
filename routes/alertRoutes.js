@@ -1,106 +1,38 @@
 const express = require('express');
-const router = express.Router();
 const Alert = require('../models/Alert');
+const { AppError, ok, asyncHandler } = require('../utils/http');
 
-// Lista todos os alertas
-router.get('/', async (req, res) => {
-    try {
-        const alerts = await Alert.find()
-            .sort({ createdAt: -1 })
-            .limit(50);
+const router = express.Router();
 
-        res.json({
-            success: true,
-            data: alerts,
-        });
-    } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: 'Erro ao buscar alertas',
-        });
-    }
+// Alertas sempre filtrados pelo dono (admin pode ver todos com ?all=true)
+const scope = (req, extra = {}) => ({
+    ...(req.user.role === 'admin' && req.query.all === 'true' ? {} : { ownerId: req.userId }),
+    ...(req.query.farmId ? { farmId: req.query.farmId } : {}),
+    ...extra,
 });
 
-// Marca alerta como resolvido
-router.patch('/:id/resolve', async (req, res) => {
-    try {
-        const alert = await Alert.findByIdAndUpdate(
-            req.params.id,
-            { resolved: true },
-            { new: true }
-        );
-
-        res.json({
-            success: true,
-            data: alert,
-        });
-    } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: 'Erro ao resolver alerta',
-        });
-    }
+const list = (extra) => asyncHandler(async (req, res) => {
+    const alerts = await Alert.find(scope(req, extra)).sort({ createdAt: -1 }).limit(50);
+    return ok(res, alerts);
 });
 
-//endpoint de alertas ativos modelo de req: /alerts?status=active
-// GET /alerts/active
-router.get('/active', async (req, res) => {
-    try {
-        const alerts = await Alert.find({ resolved: false })
-            .sort({ createdAt: -1 })
-            .limit(50);
+router.get('/', list({}));
+router.get('/active', list({ resolved: false }));
+router.get('/resolved', list({ resolved: true }));
 
-        res.json({
-            success: true,
-            data: alerts,
-        });
-    } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: 'Erro ao buscar alertas ativos',
-        });
-    }
-});
+router.get('/active/count', asyncHandler(async (req, res) => {
+    const count = await Alert.countDocuments(scope(req, { resolved: false }));
+    return ok(res, count);
+}));
 
-
-// Retorna apenas a quantidade de alertas ativos
-// GET /alerts/active/count
-router.get('/active/count', async (req, res) => {
-    try {
-        const count = await Alert.countDocuments({ resolved: false });
-
-        res.json({
-            success: true,
-            data: count,
-        });
-    } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: 'Erro ao contar alertas ativos',
-        });
-    }
-});
-
-// endpoint para mostrar os alertas já resolvidos
-// GET /alerts/resolved
-router.get('/resolved', async (req, res) => {
-    try {
-        const alerts = await Alert.find({ resolved: true })
-            .sort({ createdAt: -1 })
-            .limit(50);
-        res.json({
-            success: true,
-            data: alerts,
-        });
-    } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: 'Erro ao buscar alertas resolvidos',
-        });
-    }
-});
-
-
-
+router.patch('/:id/resolve', asyncHandler(async (req, res) => {
+    const alert = await Alert.findOneAndUpdate(
+        scope(req, { _id: req.params.id }),
+        { resolved: true, resolvedAt: new Date() },
+        { new: true }
+    );
+    if (!alert) throw new AppError(404, 'Alerta não encontrado.');
+    return ok(res, alert);
+}));
 
 module.exports = router;

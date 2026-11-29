@@ -3,10 +3,12 @@ const Alert = require('../models/Alert');
 
 async function evaluateClimateAlerts(device, telemetry) {
     const alerts = [];
+    const base = { ownerId: device.ownerId, farmId: device.farmId };
 
     // REGRA 1 — Temperatura alta
-    if (telemetry.temperatura > 32) {
+    if (typeof telemetry.temperatura === 'number' && telemetry.temperatura > 32) {
         alerts.push({
+            ...base,
             device: device._id,
             deviceId: device.deviceId,
             type: 'HIGH_TEMPERATURE',
@@ -19,8 +21,9 @@ async function evaluateClimateAlerts(device, telemetry) {
     }
 
     // REGRA 2 — Umidade baixa
-    if (telemetry.umidade < 40) {
+    if (typeof telemetry.umidade === 'number' && telemetry.umidade < 40) {
         alerts.push({
+            ...base,
             device: device._id,
             deviceId: device.deviceId,
             type: 'LOW_HUMIDITY',

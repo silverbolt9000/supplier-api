@@ -13,7 +13,12 @@ exports.getTraceByProductId = async (req, res) => {
 
 exports.createTraceStep = async (req, res) => {
     try {
-        const traceStep = new TraceStep(req.body);
+        const traceStep = new TraceStep({
+            ...req.body,
+            responsible: req.body.responsible || req.user?.name,
+            timestamp: req.body.timestamp || new Date(),
+            recordedBy: req.userId,
+        });
         await traceStep.save();
         res.status(201).json(traceStep);
     } catch (error) {

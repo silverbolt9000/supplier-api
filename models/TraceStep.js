@@ -6,7 +6,8 @@ const traceStepSchema = new mongoose.Schema({
     responsible: String,
     timestamp: Date,
     location: String,
-    blockchainHash: String
-});
+    blockchainHash: String,
+    recordedBy: { type: mongoose.Schema.Types.ObjectId, ref: 'User' }
+}, { timestamps: true });
 
 module.exports = mongoose.model('TraceStep', traceStepSchema);

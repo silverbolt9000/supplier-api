@@ -13,6 +13,21 @@ const AlertSchema = new mongoose.Schema(
             required: true,
         },
 
+        ownerId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'User',
+            index: true,
+        },
+
+        farmId: {
+            type: mongoose.Schema.Types.ObjectId,
+            ref: 'Farm',
+        },
+
+        resolvedAt: {
+            type: Date,
+        },
+
         type: {
             type: String,
             required: true, // ex: LOW_HUMIDITY, HIGH_TEMP

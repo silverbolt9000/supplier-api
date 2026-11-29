@@ -1,101 +1,76 @@
 const Telemetry = require('../../models/IoTModels/Telemetry.model');
 const Device = require('../../models/IoTModels/device.model');
 const { evaluateClimateAlerts } = require('../../services/alertService');
+const authMiddleware = require('../../middleware/authMiddleware');
+const { AppError, ok, asyncHandler, isOwnerOrAdmin } = require('../../utils/http');
 
-exports.createTelemetry = async (req, res) => {
-    try {
-        const { deviceId } = req.params;
-        const payload = req.body;
+// Autenticação da telemetria:
+//  - dispositivo físico: header "x-device-key: <apiKey>"
+//  - usuário do app: JWT normal (só para os próprios dispositivos)
+exports.deviceOrUserAuth = (req, res, next) => {
+    const key = req.headers['x-device-key'];
+    if (!key) return authMiddleware(req, res, next);
 
-        const device = await Device.findOne({ deviceId });
-        if (!device) {
-            return res.status(404).json({ success: false, message: 'Device não encontrado' });
-        }
-
-        const telemetry = await Telemetry.create({
-            device: device._id,
-            deviceId,
-            type: device.type,
-            payload,
-            timestamp: new Date(),
-        });
-
-        // 🔔 Avalia alertas
-        await evaluateClimateAlerts(device, payload);
-
-        res.status(201).json({
-            success: true,
-            data: telemetry,
-        });
-    } catch (error) {
-        res.status(500).json({
-            success: false,
-            message: 'Erro ao salvar telemetria',
-            error: error.message,
-        });
-    }
+    return Device.findOne({ deviceId: req.params.deviceId }).select('+apiKey')
+        .then((device) => {
+            if (!device || !device.apiKey || device.apiKey !== key) {
+                throw new AppError(401, 'Chave do dispositivo inválida.');
+            }
+            req.device = device;
+            next();
+        })
+        .catch(next);
 };
 
-exports.postTelemetry = async (req, res) => {
-    try {
-        const { deviceId } = req.params;
-        const payload = req.body;
-
-        const device = await Device.findOne({ deviceId });
-        if (!device) {
-            return res.status(404).json({
-                success: false,
-                message: 'Device não encontrado',
-            });
-        }
-
-        const telemetry = await Telemetry.create({
-            device: device._id,
-            deviceId: device.deviceId,
-            type: device.type,
-            payload,
-        });
-
-        await evaluateClimateAlerts(device, payload);
-
-        return res.status(201).json({
-            success: true,
-            data: telemetry,
-        });
-    } catch (error) {
-        console.error(error);
-        return res.status(500).json({
-            success: false,
-            message: 'Erro ao salvar telemetria',
-            error: error.message,
-        });
+const loadDeviceForRequest = async (req) => {
+    if (req.device) return req.device;
+    const device = await Device.findOne({ deviceId: req.params.deviceId });
+    if (!device || !isOwnerOrAdmin(req, device.ownerId)) {
+        throw new AppError(404, 'Dispositivo não encontrado.');
     }
+    return device;
 };
 
-exports.getLatestTelemetry = async (req, res) => {
-    try {
-        const { deviceId } = req.params;
-        await evaluateClimateAlerts(device, payload);
-
-        const telemetry = await Telemetry.findOne({ deviceId })
-            .sort({ timestamp: -1 });
-
-        if (!telemetry) {
-            return res.status(404).json({
-                success: false,
-                message: 'Nenhuma leitura encontrada',
-            });
-        }
-
-        return res.status(200).json({
-            success: true,
-            data: telemetry,
-        });
-    } catch (error) {
-        return res.status(500).json({
-            success: false,
-            message: 'Erro ao buscar telemetria',
-            error: error.message,
-        });
+// POST /api/devices/:deviceId/telemetry
+exports.postTelemetry = asyncHandler(async (req, res) => {
+    const device = await loadDeviceForRequest(req);
+    const payload = req.body;
+    if (!payload || typeof payload !== 'object' || !Object.keys(payload).length) {
+        throw new AppError(400, 'Leitura vazia.');
     }
-};
+
+    const telemetry = await Telemetry.create({
+        device: device._id,
+        deviceId: device.deviceId,
+        type: device.type,
+        payload,
+        timestamp: payload.timestamp ? new Date(payload.timestamp) : new Date(),
+    });
+
+    await Device.updateOne({ _id: device._id }, { status: 'online', lastSeenAt: new Date() });
+    const alerts = await evaluateClimateAlerts(device, payload);
+
+    return ok(res, { telemetry, alertsCreated: alerts.length }, 201);
+});
+
+// GET /api/devices/:deviceId/telemetry/latest
+exports.getLatestTelemetry = asyncHandler(async (req, res) => {
+    const device = await loadDeviceForRequest(req);
+    const telemetry = await Telemetry.findOne({ deviceId: device.deviceId }).sort({ timestamp: -1 });
+    if (!telemetry) throw new AppError(404, 'Nenhuma leitura encontrada.');
+    return ok(res, telemetry);
+});
+
+// GET /api/devices/:deviceId/telemetry?from=ISO&to=ISO&limit=500
+exports.getTelemetryHistory = asyncHandler(async (req, res) => {
+    const device = await loadDeviceForRequest(req);
+    const filter = { deviceId: device.deviceId };
+    const from = req.query.from ? new Date(req.query.from) : new Date(Date.now() - 7 * 24 * 3600 * 1000);
+    const to = req.query.to ? new Date(req.query.to) : new Date();
+    if (Number.isNaN(from.getTime()) || Number.isNaN(to.getTime())) throw new AppError(400, 'Datas inválidas.');
+    filter.timestamp = { $gte: from, $lte: to };
+    const limit = Math.min(2000, Math.max(1, parseInt(req.query.limit, 10) || 500));
+
+    const readings = await Telemetry.find(filter).sort({ timestamp: 1 }).limit(limit);
+    return ok(res, readings, 200, { from, to, count: readings.length });
+});

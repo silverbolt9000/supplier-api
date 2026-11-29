@@ -1,62 +1,238 @@
-const express = require('express');
+const crypto = require('crypto');
+const Joi = require('joi');
 const Order = require('../models/Order');
+const Product = require('../models/Product');
+const Supplier = require('../models/Supplier');
+const Farm = require('../models/IFarm');
+const {
+    AppError, ok, asyncHandler, paginate, pageMeta,
+} = require('../utils/http');
 
-exports.createOrder = async (req, res) => {
-    const { orderId, supplierId, products } = req.body;
-    try {
-        const newOrder = new Order({ orderId, supplierId, products });
-        await newOrder.save();
-        res.status(201).json(newOrder);
-    } catch (error) {
-        res.status(400).json({ message: error.message });
-    }
+const { PAYMENT_METHODS, SHIPPING_METHODS, STATUS_FLOW, ORDER_STATUS } = Order;
+
+const round2 = (n) => Math.round(n * 100) / 100;
+
+const newOrderNumber = () => {
+    const d = new Date();
+    const ymd = `${d.getFullYear()}${String(d.getMonth() + 1).padStart(2, '0')}${String(d.getDate()).padStart(2, '0')}`;
+    return `PED-${ymd}-${crypto.randomBytes(3).toString('hex').toUpperCase()}`;
 };
 
-exports.getOrders = async (res) => {
-    try {
-        const orders = await Order.find();
-        res.json(orders);
-    } catch (error) {
-        res.status(500).json({ message: error.message });
-    }
-};
+const createSchema = Joi.object({
+    items: Joi.array().min(1).items(Joi.object({
+        productId: Joi.string().hex().length(24).required(),
+        quantity: Joi.number().integer().min(1).required(),
+    })).required(),
+    paymentMethod: Joi.string().valid(...PAYMENT_METHODS).default('to_agree'),
+    shippingMethod: Joi.string().valid(...SHIPPING_METHODS).default('normal'),
+    farmId: Joi.string().hex().length(24),
+    deliveryAddress: Joi.object({
+        street: Joi.string().allow(''),
+        number: Joi.string().allow(''),
+        city: Joi.string().allow(''),
+        state: Joi.string().allow(''),
+        cep: Joi.string().allow(''),
+        reference: Joi.string().allow(''),
+    }),
+    notes: Joi.string().allow('').max(1000),
+    clientRequestId: Joi.string().max(64),
+});
 
-exports.getOrderById = async (req, res) => {
+// Baixa de estoque atômica por item; desfaz o que já foi baixado se algum item falhar.
+const reserveStock = async (lines) => {
+    const done = [];
     try {
-        const order = await Order.findById(req.params.id);
-        if (order) {
-            res.json(order);
-        } else {
-            res.status(404).json({ message: 'Pedido não encontrado' });
+        for (const line of lines) {
+            const updated = await Product.findOneAndUpdate(
+                { _id: line.product._id, active: { $ne: false }, productQuantity: { $gte: line.quantity } },
+                { $inc: { productQuantity: -line.quantity } },
+                { new: true }
+            );
+            if (!updated) {
+                throw new AppError(409, `Estoque insuficiente para "${line.product.productName}".`, {
+                    productId: line.product._id,
+                    available: line.product.productQuantity,
+                });
+            }
+            done.push(line);
         }
     } catch (error) {
-        res.status(500).json({ message: error.message });
+        await Promise.all(done.map((l) =>
+            Product.updateOne({ _id: l.product._id }, { $inc: { productQuantity: l.quantity } })));
+        throw error;
     }
 };
 
-exports.updateOrder = async (req, res) => {
+const restoreStock = (order) => Promise.all(order.items.map((item) =>
+    Product.updateOne({ _id: item.productId }, { $inc: { productQuantity: item.quantity } })));
+
+// POST /orders — cria um pedido por fornecedor a partir do carrinho
+exports.createOrder = asyncHandler(async (req, res) => {
+    const { error, value } = createSchema.validate(req.body, { abortEarly: false, stripUnknown: true });
+    if (error) throw new AppError(400, error.details.map((d) => d.message).join('; '));
+
+    // Idempotência: mesmo clientRequestId => devolve os pedidos já criados
+    if (value.clientRequestId) {
+        const existing = await Order.find({ buyerId: req.userId, clientRequestId: value.clientRequestId });
+        if (existing.length) return ok(res, existing, 200);
+    }
+
+    // Junta quantidades do mesmo produto
+    const qty = new Map();
+    value.items.forEach((i) => qty.set(i.productId, (qty.get(i.productId) || 0) + i.quantity));
+
+    const products = await Product.find({ _id: { $in: [...qty.keys()] }, active: { $ne: false } });
+    if (products.length !== qty.size) {
+        throw new AppError(400, 'Um ou mais produtos não existem ou não estão mais disponíveis.');
+    }
+
+    const lines = products.map((product) => ({ product, quantity: qty.get(String(product._id)) }));
+
+    // Endereço de entrega: fazenda do comprador ou endereço informado
+    let deliveryAddress = value.deliveryAddress;
+    let farmId;
+    if (value.farmId) {
+        const farm = await Farm.findOne({ _id: value.farmId, ownerId: req.userId, deletedAt: null });
+        if (!farm) throw new AppError(400, 'Fazenda de entrega não encontrada.');
+        farmId = farm._id;
+        deliveryAddress = deliveryAddress || farm.toObject().address;
+    }
+    if (value.shippingMethod !== 'pickup' && !deliveryAddress) {
+        throw new AppError(400, 'Informe a fazenda (farmId) ou o endereço de entrega.');
+    }
+
+    await reserveStock(lines);
+
+    // Agrupa por fornecedor
+    const bySupplier = new Map();
+    lines.forEach((line) => {
+        const key = String(line.product.supplierId);
+        if (!bySupplier.has(key)) bySupplier.set(key, []);
+        bySupplier.get(key).push(line);
+    });
+
     try {
-        const order = await Order.findByIdAndUpdate(req.params.id, req.body, { new: true });
-        if (order) {
-            res.json(order);
-        } else {
-            res.status(404).json({ message: 'Pedido não encontrado' });
-        }
-    } catch (error) {
-        res.status(500).json({ message: error.message });
+        const orders = await Promise.all([...bySupplier.entries()].map(([supplierId, group]) => {
+            const items = group.map(({ product, quantity }) => ({
+                productId: product._id,
+                name: product.productName,
+                unit: product.unit,
+                image: product.productImage,
+                unitPrice: product.productPrice,
+                quantity,
+                subtotal: round2(product.productPrice * quantity),
+            }));
+            const itemsTotal = round2(items.reduce((s, i) => s + i.subtotal, 0));
+            return Order.create({
+                orderNumber: newOrderNumber(),
+                buyerId: req.userId,
+                supplierId,
+                farmId,
+                items,
+                itemsTotal,
+                shippingCost: 0, // frete combinado com o fornecedor no MVP
+                total: itemsTotal,
+                paymentMethod: value.paymentMethod,
+                shippingMethod: value.shippingMethod,
+                deliveryAddress,
+                notes: value.notes,
+                clientRequestId: value.clientRequestId,
+                statusHistory: [{ status: 'pending', by: req.userId }],
+            });
+        }));
+        return ok(res, orders, 201);
+    } catch (err) {
+        await Promise.all(lines.map((l) =>
+            Product.updateOne({ _id: l.product._id }, { $inc: { productQuantity: l.quantity } })));
+        throw err;
     }
+});
+
+// GET /orders e /orders/me — pedidos feitos pelo usuário (admin vê todos em /orders?all=true)
+exports.getMyOrders = asyncHandler(async (req, res) => {
+    const { page, limit, skip } = paginate(req.query);
+    const filter = req.user.role === 'admin' && req.query.all === 'true' ? {} : { buyerId: req.userId };
+    if (req.query.status && ORDER_STATUS.includes(req.query.status)) filter.status = req.query.status;
+
+    const [items, total] = await Promise.all([
+        Order.find(filter).populate('supplierId', 'supplierName supplierPhone supplierWhatsApp')
+            .sort({ createdAt: -1 }).skip(skip).limit(limit),
+        Order.countDocuments(filter),
+    ]);
+    return ok(res, items, 200, pageMeta(page, limit, total));
+});
+
+// GET /orders/received — pedidos recebidos pelos fornecedores que o usuário administra
+exports.getReceivedOrders = asyncHandler(async (req, res) => {
+    const { page, limit, skip } = paginate(req.query);
+    const supplierIds = (await Supplier.find({ ownerId: req.userId }).select('_id')).map((s) => s._id);
+    const filter = { supplierId: { $in: supplierIds } };
+    if (req.query.status && ORDER_STATUS.includes(req.query.status)) filter.status = req.query.status;
+
+    const [items, total] = await Promise.all([
+        Order.find(filter).populate('buyerId', 'name email phone').populate('supplierId', 'supplierName')
+            .sort({ createdAt: -1 }).skip(skip).limit(limit),
+        Order.countDocuments(filter),
+    ]);
+    return ok(res, items, 200, pageMeta(page, limit, total));
+});
+
+// Carrega o pedido e descobre o papel do usuário nele
+const loadOrderWithRole = async (req) => {
+    const order = await Order.findById(req.params.id);
+    if (!order) throw new AppError(404, 'Pedido não encontrado.');
+
+    const isBuyer = String(order.buyerId) === req.userId;
+    const supplier = await Supplier.findById(order.supplierId).select('ownerId');
+    const isSupplier = !!supplier?.ownerId && String(supplier.ownerId) === req.userId;
+    const isAdmin = req.user.role === 'admin';
+
+    if (!isBuyer && !isSupplier && !isAdmin) throw new AppError(404, 'Pedido não encontrado.');
+    return { order, isBuyer, isSupplier, isAdmin };
 };
 
+exports.getOrderById = asyncHandler(async (req, res) => {
+    const { order } = await loadOrderWithRole(req);
+    await order.populate([
+        { path: 'supplierId', select: 'supplierName supplierPhone supplierWhatsApp supplierEmail' },
+        { path: 'buyerId', select: 'name email phone' },
+    ]);
+    return ok(res, order);
+});
 
-exports.deleteOrder = async (req, res) => {
-    try {
-        const order = await Order.findByIdAndDelete(req.params.id);
-        if (order) {
-            res.json({ message: 'Pedido excluído com sucesso' });
-        } else {
-            res.status(404).json({ message: 'Pedido não encontrado' });
-        }
-    } catch (error) {
-        res.status(500).json({ message: error.message });
+// PATCH /orders/:id/status  { status, note }
+// Fornecedor: avança o pedido. Comprador: só cancela enquanto "pending".
+exports.updateOrderStatus = asyncHandler(async (req, res) => {
+    const { status, note } = req.body;
+    if (!ORDER_STATUS.includes(status)) throw new AppError(400, 'Status inválido.');
+
+    const { order, isBuyer, isSupplier, isAdmin } = await loadOrderWithRole(req);
+
+    if (!STATUS_FLOW[order.status].includes(status)) {
+        throw new AppError(409, `Não é possível mudar de "${order.status}" para "${status}".`);
     }
-};
+    if (!isSupplier && !isAdmin) {
+        const buyerCanCancel = isBuyer && status === 'cancelled' && order.status === 'pending';
+        if (!buyerCanCancel) throw new AppError(403, 'Você não pode alterar este pedido.');
+    }
+
+    order.status = status;
+    order.statusHistory.push({ status, by: req.userId, note });
+    if (status === 'cancelled') await restoreStock(order);
+    await order.save();
+    return ok(res, order);
+});
+
+// PATCH /orders/:id/payment { paymentStatus } — fornecedor registra o pagamento combinado
+exports.updatePaymentStatus = asyncHandler(async (req, res) => {
+    const { paymentStatus } = req.body;
+    if (!['pending', 'paid', 'refunded'].includes(paymentStatus)) {
+        throw new AppError(400, 'paymentStatus inválido.');
+    }
+    const { order, isSupplier, isAdmin } = await loadOrderWithRole(req);
+    if (!isSupplier && !isAdmin) throw new AppError(403, 'Apenas o fornecedor registra pagamentos.');
+
+    order.paymentStatus = paymentStatus;
+    await order.save();
+    return ok(res, order);
+});

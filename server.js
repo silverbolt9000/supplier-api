@@ -1,38 +1,40 @@
-const express = require('express');
-const mongoose = require('mongoose');
 const dotenv = require('dotenv');
-const supplierRoutes = require('./routes/supplierRoutes');
-const orderRoutes = require('./routes/orderRoutes');
-const productRoutes = require('./routes/productRoutes');
-const traceRoutes = require('./routes/traceRoutes');
+const mongoose = require('mongoose');
 
-// Carregar variáveis de ambiente do arquivo .env
 dotenv.config();
 
-// Inicializar o Express
-const app = express();
-app.use(express.json());
+const app = require('./app');
 
-// Rotas da API
-app.use('/api', supplierRoutes);
-app.use('/api', orderRoutes);
-app.use('/api', productRoutes);
-app.use('/api', traceRoutes);
+const { MONGO_URI, JWT_SECRET } = process.env;
+const PORT = process.env.PORT || 5000;
 
-// Conectar ao MongoDB Atlas
-const mongoURI = process.env.MONGO_URI;
-
-if (!mongoURI) {
-    console.error('Erro: A variável de ambiente MONGO_URI não está definida.');
-    process.exit(1); // Encerra o processo se a URI não estiver definida
+if (!MONGO_URI) {
+    console.error('Erro: a variável de ambiente MONGO_URI não está definida (veja .env.example).');
+    process.exit(1);
+}
+if (!JWT_SECRET) {
+    console.error('Erro: a variável de ambiente JWT_SECRET não está definida (veja .env.example).');
+    process.exit(1);
 }
 
-mongoose.connect(mongoURI)
-    .then(() => console.log('MongoDB connected'))
-    .catch((err) => console.error('Erro ao conectar ao MongoDB:', err));
+mongoose.connect(MONGO_URI)
+    .then(() => {
+        console.log('MongoDB conectado.');
+        app.listen(PORT, () => {
+            console.log(`Servidor rodando na porta ${PORT}`);
+            console.log(`Health check: http://localhost:${PORT}/health`);
 
-// Iniciar o servidor
-const PORT = process.env.PORT || 5000;
-app.listen(PORT, () => {
-    console.log(`Server running on port ${PORT}`);
-});
+            // Carrega os modelos do PlantGuard em segundo plano para a 1ª análise não demorar.
+            // Desative com PRELOAD_MODELS=false (ex.: em máquinas com pouca memória).
+            if (process.env.PRELOAD_MODELS !== 'false') {
+                const { ensureModels } = require('./controllers/AnalysisController');
+                ensureModels()
+                    .then(() => console.log('Modelos do PlantGuard prontos.'))
+                    .catch((e) => console.error('Falha ao pré-carregar modelos do PlantGuard:', e.message));
+            }
+        });
+    })
+    .catch((err) => {
+        console.error('Erro ao conectar ao MongoDB:', err.message);
+        process.exit(1);
+    });

@@ -1,0 +1,18 @@
+node_modules/
+.env
+.DS_Store
+coverage/
+dist/
+.vscode/
+.idea/
+npm-debug.log
+yarn-error.log
+datasets/
+ai/models
+datasets
+# imagens enviadas pelo app (storage local)
+uploads/
+
+# credenciais (Firebase etc.)
+secrets/
+*firebase-adminsdk*.json

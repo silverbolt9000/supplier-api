@@ -1,13 +1,20 @@
 // controllers/AnalysisController.js
+// PlantGuard: usa o modelo único v2 (ai/models/plantguard-v2) quando existe;
+// senão cai nos modelos antigos por cultura (v1).
+const PlantGuardV2 = require('../ai/services/PlantGuardV2');
 const { MultiModelLoader } = require('../ai/services/MultiModelLoader');
 const { ImageProcessor } = require('../ai/services/ImageProcessor');
+const { cropLabel } = require('../ai/services/diseaseLabels');
 const Analysis = require('../models/Analysis');
 const { AppError, ok, asyncHandler } = require('../utils/http');
+
+const useV2 = () => process.env.PLANTGUARD_VERSION !== '1' && PlantGuardV2.isAvailable();
 
 let loadingPromise = null;
 const ensureModels = () => {
     if (!loadingPromise) {
-        loadingPromise = MultiModelLoader.loadAllModels().catch((err) => {
+        const job = useV2() ? PlantGuardV2.load() : MultiModelLoader.loadAllModels();
+        loadingPromise = job.catch((err) => {
             loadingPromise = null; // permite nova tentativa
             throw err;
         });
@@ -15,85 +22,90 @@ const ensureModels = () => {
     return loadingPromise;
 };
 
-const predictWith = async (modelWrapper, buffer) => {
+const availableCrops = () => (useV2() ? PlantGuardV2.supportedCrops() : Object.keys(MultiModelLoader.models));
+
+// ---- v1 (modelos antigos por cultura) ----
+const predictV1 = async (plantType, buffer) => {
+    const wrapper = MultiModelLoader.models[plantType];
     const tensor = await ImageProcessor.loadAndProcessImageFromBuffer(buffer);
-    const prediction = modelWrapper.model.predict(tensor);
+    const prediction = wrapper.model.predict(tensor);
     const raw = await prediction.data();
     tensor.dispose();
     prediction.dispose();
-
-    return modelWrapper.classes
-        .map((className, i) => ({ class: className, confidence: raw[i] }))
+    const predictions = wrapper.classes
+        .map((c, i) => ({ class: c, label: c, confidence: raw[i] }))
         .sort((a, b) => b.confidence - a.confidence);
+    return {
+        plantType, plantLabel: cropLabel(plantType), detectedPlantType: plantType,
+        diagnosis: predictions[0].label, diagnosisClass: predictions[0].class,
+        confidence: predictions[0].confidence,
+        lowConfidence: predictions[0].confidence < PlantGuardV2.MIN_CONFIDENCE,
+        healthy: /healthy/i.test(predictions[0].class),
+        predictions, modelVersion: wrapper.metadata?.modelName || `${plantType}-v1`,
+    };
 };
 
-const saveHistory = (req, plantType, predictions, modelVersion) =>
-    Analysis.create({
+const analyzeV1Auto = async (buffer) => {
+    // Comparar confiança entre modelos diferentes não identifica bem a cultura; é só o fallback.
+    let best = null;
+    for (const plantType of Object.keys(MultiModelLoader.models)) {
+        try {
+            const r = await predictV1(plantType, buffer);
+            if (!best || r.confidence > best.confidence) best = r;
+        } catch (error) {
+            console.error(`Falha no modelo ${plantType}:`, error.message);
+        }
+    }
+    return best;
+};
+
+const run = async (buffer, plantType) => {
+    await ensureModels();
+    const crops = availableCrops();
+    if (plantType && plantType !== 'auto' && !crops.includes(plantType)) {
+        throw new AppError(400, `Cultura '${plantType}' não suportada. Disponíveis: ${crops.join(', ')}`);
+    }
+    if (useV2()) return PlantGuardV2.predict(buffer, plantType);
+    const result = plantType && plantType !== 'auto' ? await predictV1(plantType, buffer) : await analyzeV1Auto(buffer);
+    if (!result) throw new AppError(422, 'Não foi possível analisar a imagem.');
+    return result;
+};
+
+const respond = async (req, res, plantType) => {
+    if (!req.file) throw new AppError(400, 'Nenhuma imagem enviada (campo "image").');
+    const r = await run(req.file.buffer, plantType);
+    const analysis = await Analysis.create({
         ownerId: req.userId,
         farmId: req.body.farmId || undefined,
-        plantType,
-        diagnosis: predictions[0].class,
-        confidence: predictions[0].confidence,
-        predictions: predictions.slice(0, 5),
-        modelVersion,
-        location: req.body.lat && req.body.lon
-            ? { lat: Number(req.body.lat), lon: Number(req.body.lon) } : undefined,
+        plantType: r.plantType,
+        diagnosis: r.diagnosis,
+        confidence: r.confidence,
+        predictions: r.predictions.slice(0, 5).map(({ class: c, confidence }) => ({ class: c, confidence })),
+        modelVersion: r.modelVersion,
+        location: req.body.lat && req.body.lon ? { lat: Number(req.body.lat), lon: Number(req.body.lon) } : undefined,
     });
-
-const format = (analysis, plantType, predictions) => ({
-    analysisId: analysis._id,
-    plantType,
-    diagnosis: predictions[0].class,
-    confidence: predictions[0].confidence,
-    confidencePercentage: `${(predictions[0].confidence * 100).toFixed(2)}%`,
-    allPredictions: predictions,
-    timestamp: analysis.createdAt,
-});
+    return ok(res, {
+        analysisId: analysis._id,
+        ...r,
+        confidencePercentage: `${(r.confidence * 100).toFixed(2)}%`,
+        allPredictions: r.predictions,
+        timestamp: analysis.createdAt,
+    });
+};
 
 class AnalysisController {
-    // POST /api/analysis/analyze — tenta todos os modelos e fica com a maior confiança.
-    // Atenção: comparar confiança entre modelos diferentes não identifica a cultura com
-    // segurança; prefira /analyze/:plantType.
-    analyzePlant = asyncHandler(async (req, res) => {
-        if (!req.file) throw new AppError(400, 'Nenhuma imagem enviada (campo "image").');
-        await ensureModels();
-
-        let best = null;
-        for (const [plantType, wrapper] of Object.entries(MultiModelLoader.models)) {
-            try {
-                const predictions = await predictWith(wrapper, req.file.buffer);
-                if (!best || predictions[0].confidence > best.predictions[0].confidence) {
-                    best = { plantType, predictions, modelVersion: wrapper.metadata?.modelName };
-                }
-            } catch (error) {
-                console.error(`Falha no modelo ${plantType}:`, error.message);
-            }
-        }
-        if (!best) throw new AppError(422, 'Não foi possível analisar a imagem.');
-
-        const analysis = await saveHistory(req, best.plantType, best.predictions, best.modelVersion);
-        return ok(res, { ...format(analysis, best.plantType, best.predictions), detectedPlantType: best.plantType });
-    });
+    // POST /api/analysis/analyze — identifica a cultura automaticamente (v2)
+    analyzePlant = asyncHandler(async (req, res) => respond(req, res, 'auto'));
 
     // POST /api/analysis/analyze/:plantType
-    analyzeSpecificPlant = asyncHandler(async (req, res) => {
-        if (!req.file) throw new AppError(400, 'Nenhuma imagem enviada (campo "image").');
-        await ensureModels();
-
-        const { plantType } = req.params;
-        const wrapper = MultiModelLoader.models[plantType];
-        if (!wrapper) {
-            throw new AppError(400, `Cultura '${plantType}' não suportada. Disponíveis: ${Object.keys(MultiModelLoader.models).join(', ')}`);
-        }
-
-        const predictions = await predictWith(wrapper, req.file.buffer);
-        const analysis = await saveHistory(req, plantType, predictions, wrapper.metadata?.modelName);
-        return ok(res, format(analysis, plantType, predictions));
-    });
+    analyzeSpecificPlant = asyncHandler(async (req, res) => respond(req, res, req.params.plantType));
 
     // GET /api/analysis/status
     getModelStatus = asyncHandler(async (req, res) => {
         await ensureModels();
+        if (useV2()) {
+            return ok(res, { ready: true, version: 2, availablePlants: availableCrops(), model: PlantGuardV2.info() });
+        }
         const models = {};
         for (const [plantType, wrapper] of Object.entries(MultiModelLoader.models)) {
             models[plantType] = {
@@ -103,13 +115,14 @@ class AnalysisController {
                 modelName: wrapper.metadata?.modelName,
             };
         }
-        return ok(res, { ready: true, availablePlants: Object.keys(models), models });
+        return ok(res, { ready: true, version: 1, availablePlants: Object.keys(models), models });
     });
 
-    // GET /api/analysis/plants
+    // GET /api/analysis/plants — culturas suportadas, com nome em português
     getPlants = asyncHandler(async (req, res) => {
         await ensureModels();
-        return ok(res, { available: Object.keys(MultiModelLoader.models) });
+        const crops = availableCrops();
+        return ok(res, { available: crops, plants: crops.map((value) => ({ value, label: cropLabel(value) })) });
     });
 
     // GET /api/analysis/history

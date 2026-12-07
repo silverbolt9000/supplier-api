@@ -39,7 +39,7 @@ EXTS = ('.jpg', '.jpeg', '.png', '.bmp', '.webp')
 CROPS = {
     'Apple': 'apple', 'Bell Pepper': 'pepper', 'Cherry': 'cherry', 'Corn (Maize)': 'corn',
     'Cotton': 'cotton', 'Grape': 'grape', 'Peach': 'peach', 'Potato': 'potato',
-    'Soybean': 'soybean', 'Strawberry': 'strawberry', 'Tomato': 'tomato',
+    'Soybean': 'soybean', 'Strawberry': 'strawberry', 'Tomato': 'tomato', 'Wheat': 'wheat',
 }
 # Classes ignoradas (fotos da planta inteira, não de folha)
 SKIP_CLASSES = {('cotton', 'diseased cotton plant'), ('cotton', 'fresh cotton plant')}

@@ -39,11 +39,12 @@ const productSchema = new mongoose.Schema({
         minlength: 3,
         maxlength: 100
     },
+    // Opcional: o cadastro rápido pode deixar sem descrição
     productDescription: {
         type: String,
-        required: true,
-        minlength: 5,
-        maxlength: 500
+        trim: true,
+        default: '',
+        maxlength: 1000
     },
     productPrice: {
         type: Number,

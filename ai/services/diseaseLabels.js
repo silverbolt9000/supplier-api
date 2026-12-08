@@ -30,6 +30,12 @@ const DISEASES = {
     caterpillar: 'Lagarta (dano)',
     diabrotica_speciosa: 'Vaquinha (Diabrotica speciosa)',
     asian_rust: 'Ferrugem-asiática',
+    frogeye_leaf_spot: 'Mancha-olho-de-rã',
+    bacterial_blight: 'Crestamento bacteriano',
+    cercospora_leaf_blight: 'Crestamento foliar de cercospora',
+    downy_mildew: 'Míldio',
+    potassium_deficiency: 'Deficiência de potássio',
+    insect_damage: 'Dano de inseto (desfolha)',
     rust: 'Ferrugem',
 };
 

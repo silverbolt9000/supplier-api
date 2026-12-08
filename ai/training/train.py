@@ -147,6 +147,7 @@ def main():
     ap.add_argument('--batch', type=int, default=64)
     ap.add_argument('--weights', default='imagenet', choices=['imagenet', 'none'])
     ap.add_argument('--limit', type=int, help='máx. de imagens por classe/split (teste rápido)')
+    ap.add_argument('--version', type=int, default=2, help='número da versão gravado no metadata.json')
     args = ap.parse_args()
 
     tf.keras.utils.set_random_seed(42)
@@ -199,7 +200,7 @@ def main():
         c, d = l.split('__', 1)
         crops.setdefault(c, []).append(d)
     meta = {
-        'name': 'plantguard', 'version': 2, 'createdAt': time.strftime('%Y-%m-%dT%H:%M:%S'),
+        'name': 'plantguard', 'version': args.version, 'createdAt': time.strftime('%Y-%m-%dT%H:%M:%S'),
         'architecture': 'MobileNetV2 (ImageNet) + Dense', 'format': 'tfjs_graph_model',
         'input': {'shape': [1, IMG, IMG, 3], 'range': [0, 255], 'preprocessing': 'none (feito dentro do modelo)'},
         'labels': labels, 'crops': crops,

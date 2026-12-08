@@ -58,7 +58,7 @@ async function load() {
     // Aquecimento: a primeira inferência compila o grafo
     tf.tidy(() => model.predict(tf.zeros([1, size, size, 3])));
     state = { model, metadata, labels, crops, size };
-    console.log(`🌱 PlantGuard v2 carregado (${tf.getBackend()}): ${labels.length} classes, culturas: ${Object.keys(crops).join(', ')}`);
+    console.log(`🌱 PlantGuard v${metadata.version || 2} carregado (${tf.getBackend()}): ${labels.length} classes, culturas: ${Object.keys(crops).join(', ')}`);
     return state;
 }
 

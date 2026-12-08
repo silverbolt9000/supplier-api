@@ -125,7 +125,9 @@ def process_crop(folder, crop, rows):
                 scale = SIZE / min(w, h)
                 if scale < 1:
                     im = im.resize((round(w * scale), round(h * scale)), Image.BILINEAR)
-                im.save(dst, 'JPEG', quality=90)
+                tmp = dst + '.part'  # se o processo cair no meio, não fica um arquivo vazio/cortado
+                im.save(tmp, 'JPEG', quality=90)
+            os.replace(tmp, dst)
             return row, 'new'
         except Exception as exc:  # imagem corrompida: ignora
             print(f'  ! ignorada {src}: {exc}', file=sys.stderr)

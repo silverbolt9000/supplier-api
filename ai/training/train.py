@@ -38,8 +38,30 @@ def load_manifest(data_dir, limit=None):
                 seen[k] = seen.get(k, 0) + 1
                 kept.append(r)
         rows = kept
+    rows = drop_broken(rows, data_dir)
     labels = sorted({r['label'] for r in rows})
     return rows, labels
+
+
+def drop_broken(rows, data_dir):
+    """Remove imagens vazias ou corrompidas (um arquivo ruim derruba o treino inteiro)."""
+    from concurrent.futures import ThreadPoolExecutor
+    from PIL import Image
+
+    def ok(r):
+        try:
+            with Image.open(os.path.join(data_dir, r['path'])) as im:
+                im.load()
+            return True
+        except Exception:
+            return False
+
+    with ThreadPoolExecutor(16) as pool:
+        flags = list(pool.map(ok, rows))
+    bad = [r['path'] for r, f in zip(rows, flags) if not f]
+    if bad:
+        print(f'{len(bad)} imagem(ns) com defeito ignorada(s):', bad[:10])
+    return [r for r, f in zip(rows, flags) if f]
 
 
 def make_ds(rows, data_dir, label_idx, batch, training):

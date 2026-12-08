@@ -4,7 +4,7 @@
 const PlantGuardV2 = require('../ai/services/PlantGuardV2');
 const { MultiModelLoader } = require('../ai/services/MultiModelLoader');
 const { ImageProcessor } = require('../ai/services/ImageProcessor');
-const { cropLabel } = require('../ai/services/diseaseLabels');
+const { cropLabel, diseaseLabel, isKnownDisease, toKey } = require('../ai/services/diseaseLabels');
 const Analysis = require('../models/Analysis');
 const { AppError, ok, asyncHandler } = require('../utils/http');
 
@@ -33,14 +33,14 @@ const predictV1 = async (plantType, buffer) => {
     tensor.dispose();
     prediction.dispose();
     const predictions = wrapper.classes
-        .map((c, i) => ({ class: c, label: c, confidence: raw[i] }))
+        .map((c, i) => ({ class: toKey(c), label: diseaseLabel(plantType, c), confidence: raw[i] }))
         .sort((a, b) => b.confidence - a.confidence);
     return {
         plantType, plantLabel: cropLabel(plantType), detectedPlantType: plantType,
         diagnosis: predictions[0].label, diagnosisClass: predictions[0].class,
         confidence: predictions[0].confidence,
         lowConfidence: predictions[0].confidence < PlantGuardV2.MIN_CONFIDENCE,
-        healthy: /healthy/i.test(predictions[0].class),
+        healthy: predictions[0].class === 'healthy',
         predictions, modelVersion: wrapper.metadata?.modelName || `${plantType}-v1`,
     };
 };
@@ -129,8 +129,14 @@ class AnalysisController {
     getHistory = asyncHandler(async (req, res) => {
         const filter = { ownerId: req.userId };
         if (req.query.farmId) filter.farmId = req.query.farmId;
-        const items = await Analysis.find(filter).sort({ createdAt: -1 }).limit(100);
-        return ok(res, items);
+        const items = await Analysis.find(filter).sort({ createdAt: -1 }).limit(100).lean();
+        // Análises antigas foram salvas com o nome em inglês: traduz na leitura
+        return ok(res, items.map((a) => ({
+            ...a,
+            diagnosis: isKnownDisease(a.diagnosis) ? diseaseLabel(a.plantType, a.diagnosis) : a.diagnosis,
+            plantLabel: cropLabel(a.plantType),
+            predictions: (a.predictions || []).map((p) => ({ ...p, label: diseaseLabel(a.plantType, p.class) })),
+        })));
     });
 }
 
